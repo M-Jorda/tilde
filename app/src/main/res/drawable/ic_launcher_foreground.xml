@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A tilde (~) in the accent orange, inside the 66dp adaptive-icon safe zone. -->
+    <path
+        android:pathData="M27,60 C33,40 45,40 54,54 C63,68 75,68 81,48"
+        android:strokeColor="#FF6B1A" android:strokeWidth="9"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

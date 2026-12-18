@@ -1,0 +1,7 @@
+target/
+build/
+.gradle/
+.kotlin/
+local.properties
+app/src/main/jniLibs/
+app/src/main/java/uniffi/
