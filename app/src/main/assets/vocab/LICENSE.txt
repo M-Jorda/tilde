@@ -1,0 +1,6 @@
+The word lists es.txt and en.txt are derived from wordfreq by Robyn Speer
+(https://github.com/rspeer/wordfreq), filtered (alphabetic words of 3 letters
+or more, first 12000). The data is licensed under Creative Commons
+Attribution-ShareAlike 4.0 (https://creativecommons.org/licenses/by-sa/4.0/);
+these derived lists are distributed under the same licence.
+wordfreq's NOTICE file lists the underlying sources.

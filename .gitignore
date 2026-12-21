@@ -5,3 +5,7 @@ build/
 local.properties
 app/src/main/jniLibs/
 app/src/main/java/uniffi/
+server/.venv/
+__pycache__/
+.pytest_cache/
+server/.env

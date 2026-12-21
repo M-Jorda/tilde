@@ -5,7 +5,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 // Same palette as NEXUS (graphite dark by default, warm light, one orange accent).
 private val Accent = Color(0xFFFF6B1A)
@@ -31,10 +36,30 @@ private val Light = lightColorScheme(
     onPrimary = OnAccent,
 )
 
+val Gold = Color(0xFFF5C04A)
+
+// Serif for titles and the level (literary tone), sans for reading. System fonts: no bundled assets.
+private val Display = FontFamily.Serif
+private val Body = FontFamily.SansSerif
+
+private val TildeTypography = Typography(
+    displayLarge = TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 104.sp, lineHeight = 104.sp, letterSpacing = (-2).sp),
+    displaySmall = TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-0.5).sp),
+    headlineSmall = TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 26.sp, lineHeight = 32.sp),
+    titleMedium = TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 20.sp, lineHeight = 26.sp),
+    titleSmall = TextStyle(fontFamily = Body, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 21.sp),
+    bodyLarge = TextStyle(fontFamily = Body, fontSize = 17.sp, lineHeight = 26.sp),
+    bodyMedium = TextStyle(fontFamily = Body, fontSize = 15.sp, lineHeight = 22.sp),
+    bodySmall = TextStyle(fontFamily = Body, fontSize = 13.sp, lineHeight = 19.sp),
+    labelMedium = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 13.sp, letterSpacing = 0.2.sp),
+    labelLarge = TextStyle(fontFamily = Body, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+)
+
 @Composable
 fun TildeTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) Dark else Light,
+        typography = TildeTypography,
         content = content,
     )
 }
