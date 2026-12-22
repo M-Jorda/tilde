@@ -2,6 +2,7 @@ package fr.mel.tilde.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.MediaPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import fr.mel.tilde.audio.Listener
 import fr.mel.tilde.audio.Recorder
 import fr.mel.tilde.audio.Voice
-import fr.mel.tilde.data.Pronunciation
 import fr.mel.tilde.data.Store
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,14 +87,16 @@ private fun ReadAloud(store: Store, lang: String, say: (String) -> Unit) {
     var index by remember(lang) { mutableStateOf(0) }
     val sentence = sentences[index % sentences.size]
     var diff by remember(sentence) { mutableStateOf<List<WordDiff>?>(null) }
-    var opinion by remember(sentence) { mutableStateOf<Pronunciation?>(null) }
+    var opinion by remember(sentence) { mutableStateOf(store.judgement(lang, sentence)) }
+    var recorded by remember(sentence) { mutableStateOf(store.recordingFile(lang, sentence).exists()) }
     var status by remember(sentence) { mutableStateOf<String?>(null) }
     var recording by remember(sentence) { mutableStateOf(false) }
     var busy by remember(sentence) { mutableStateOf(false) }
 
     val listener = remember(sentence) { Listener(context) }
     val recorder = remember(sentence) { Recorder() }
-    DisposableEffect(sentence) { onDispose { listener.close(); recorder.stop() } }
+    val player = remember(sentence) { MediaPlayer() }
+    DisposableEffect(sentence) { onDispose { listener.close(); recorder.stop(); player.release() } }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         status = if (granted) "Micro autorisé : appuie de nouveau." else "Sans le micro, seule l'écoute marche."
     }
@@ -138,10 +140,14 @@ private fun ReadAloud(store: Store, lang: String, say: (String) -> Unit) {
                     status = "Écoute par l'IA…"
                     scope.launch {
                         status = try {
-                            opinion = withContext(Dispatchers.IO) { store.api().pronunciation(lang, sentence, wav) }
+                            opinion = withContext(Dispatchers.IO) {
+                                store.saveRecording(lang, sentence, wav)
+                                recorded = true
+                                store.reviewRecording(lang, sentence)
+                            }
                             if (opinion == null) "Pas d'avis vérifié disponible." else null
                         } catch (e: Exception) {
-                            "PC injoignable."
+                            "PC injoignable : enregistrement gardé, avis mis en attente."
                         } finally {
                             busy = false
                         }
@@ -151,6 +157,17 @@ private fun ReadAloud(store: Store, lang: String, say: (String) -> Unit) {
         },
         modifier = Modifier.fillMaxWidth(),
     ) { Text(if (recording) "Arrêter et envoyer" else "Avis détaillé (IA) : enregistrer") }
+
+    if (recorded && !recording) {
+        TextButton(onClick = {
+            runCatching {
+                player.reset()
+                player.setDataSource(store.recordingFile(lang, sentence).path)
+                player.prepare()
+                player.start()
+            }.onFailure { status = "Lecture impossible." }
+        }) { Text("Réécouter mon enregistrement") }
+    }
 
     status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     diff?.let { Diff(it) }

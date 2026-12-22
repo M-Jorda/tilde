@@ -11,7 +11,9 @@ with a French interface. Local-first: the core works without AI and without a ne
 - Spaced repetition (FSRS): cards from your own faults, a small exercise bank, conjugation.
 - Vocabulary to broaden, from frequency lists.
 - Speaking and listening: Android speech synthesis and recognition, dictation, minimal pairs.
-- Optional AI (explanations, new exercises, opinion on a recording), checked by code.
+- Optional AI (explanations, new exercises, opinion on a recording), checked by code, with your
+  own Gemini API key. Requests made while the service is unreachable are sent later.
+- Import your own exercises: one per line, `sentence with ___`, answer and hint, tab-separated.
 
 ## Architecture
 
@@ -25,13 +27,23 @@ with a French interface. Local-first: the core works without AI and without a ne
 ```sh
 cd server
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env               # add your own GEMINI_API_KEY for the AI features
+cp .env.example .env               # see "Keys" below
 ./lancer_languagetool.sh &         # local LanguageTool, needs Docker
 .venv/bin/uvicorn app.main:app --env-file .env --host 127.0.0.1 --port 8000
 ```
 
-To reach it from a phone, set `TILDE_ACCESS_KEY` in `.env`, publish it over HTTPS on a private
-network, then enter its address and the key in the app settings.
+To reach it from a phone, publish it over HTTPS on a private network, then enter its address in
+the app settings.
+
+### Keys
+
+Each person uses their own [Gemini API key](https://aistudio.google.com/apikey).
+
+- **You run the service for yourself:** set `GEMINI_API_KEY` in `.env`. Set `TILDE_ACCESS_KEY`
+  as well if anyone else can reach the address, and enter it in the app.
+- **You let others use your service:** set `TILDE_GUEST_KEY` and give it to them. Each of them
+  enters it in the app with their own Gemini key; yours is never used for them. The app only
+  sends a personal key over HTTPS. Their texts and recordings go through your computer.
 
 ## Build
 

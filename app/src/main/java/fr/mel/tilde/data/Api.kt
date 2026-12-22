@@ -15,7 +15,7 @@ data class Explanation(val explanation: String, val correctedSentence: String, v
 data class Pronunciation(val summary: String, val words: List<Pair<String, String>>)
 
 /** Client of the PC service (server/). Must be called off the main thread. */
-class Api(private val baseUrl: String, private val accessKey: String) {
+class Api(private val baseUrl: String, private val accessKey: String, private val geminiKey: String) {
     fun check(language: String, text: String): List<LtMatch> {
         val body = JSONObject().put("language", language).put("text", text)
         return parse(call("/check", body).getJSONArray("matches"))
@@ -24,8 +24,7 @@ class Api(private val baseUrl: String, private val accessKey: String) {
     /** Null when no verified answer could be produced. */
     fun explain(body: JSONObject): Explanation? = parseExplanation(call("/explain", body, AI_TIMEOUT))
 
-    fun exercises(language: String, faults: List<String>): List<Drill> {
-        val body = JSONObject().put("language", language).put("faults", JSONArray(faults))
+    fun exercises(body: JSONObject): List<Drill> {
         val result = call("/exercises", body, AI_TIMEOUT).optJSONObject("result") ?: return emptyList()
         val list = result.getJSONArray("exercises")
         return (0 until list.length()).map { i ->
@@ -34,16 +33,11 @@ class Api(private val baseUrl: String, private val accessKey: String) {
         }
     }
 
-    /** Sends a WAV recording; null when no verified answer could be produced. */
-    fun pronunciation(language: String, sentence: String, wav: ByteArray): Pronunciation? {
+    /** Sends a WAV recording; returns the verified opinion as received, or null. */
+    fun pronunciation(language: String, sentence: String, wav: ByteArray): JSONObject? {
         val body = JSONObject().put("language", language).put("sentence", sentence)
             .put("audio_base64", Base64.getEncoder().encodeToString(wav))
-        val r = call("/pronunciation", body, AI_TIMEOUT).optJSONObject("result") ?: return null
-        val words = r.getJSONArray("words")
-        return Pronunciation(
-            r.getString("summary"),
-            (0 until words.length()).map { words.getJSONObject(it).run { getString("word") to getString("comment") } },
-        )
+        return call("/pronunciation", body, AI_TIMEOUT).optJSONObject("result")
     }
 
     /** One line describing what the service can do. */
@@ -60,6 +54,7 @@ class Api(private val baseUrl: String, private val accessKey: String) {
             conn.connectTimeout = 5000
             conn.readTimeout = timeout
             if (accessKey.isNotEmpty()) conn.setRequestProperty("X-Tilde-Key", accessKey)
+            if (geminiKey.isNotEmpty() && protectsKey(baseUrl)) conn.setRequestProperty("X-Gemini-Key", geminiKey)
             if (body != null) {
                 conn.requestMethod = "POST"
                 conn.doOutput = true
@@ -88,6 +83,17 @@ class Api(private val baseUrl: String, private val accessKey: String) {
 
     companion object {
         private const val AI_TIMEOUT = 200_000
+
+        /** A personal key never travels in clear: HTTPS, or the emulator's own host. */
+        fun protectsKey(url: String) = url.startsWith("https://") || url.startsWith("http://10.0.2.2")
+
+        fun parsePronunciation(r: JSONObject): Pronunciation {
+            val words = r.getJSONArray("words")
+            return Pronunciation(
+                r.getString("summary"),
+                (0 until words.length()).map { words.getJSONObject(it).run { getString("word") to getString("comment") } },
+            )
+        }
 
         fun parseExplanation(response: JSONObject): Explanation? {
             val r = response.optJSONObject("result") ?: return null

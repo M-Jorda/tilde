@@ -11,7 +11,7 @@ mod srs;
 mod vocabulary;
 
 pub use answers::{align_words, check_answer, cloze_sentence, Verdict, WordDiff};
-pub use drills::{bank_drills, conjugation_drills, Drill};
+pub use drills::{bank_drills, conjugation_drills, parse_bank, Drill};
 pub use speech::{minimal_pairs, problem_sounds, spoken_diff, spoken_sentences, well_said};
 pub use srs::{new_card, review_card, CardState, ReviewRating};
 pub use vocabulary::{distinct_words, suggest_words};

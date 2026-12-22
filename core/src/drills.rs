@@ -130,16 +130,22 @@ pub fn conjugation_drills(language: String) -> Vec<Drill> {
 /// The curated bank of a language: `prompt <TAB> answer <TAB> hint` per line.
 #[uniffi::export]
 pub fn bank_drills(language: String) -> Vec<Drill> {
-    let data = match language.as_str() {
-        "es" => BANK_ES,
-        "en" => BANK_EN,
-        _ => "",
-    };
+    parse_bank(match language.as_str() {
+        "es" => BANK_ES.to_string(),
+        "en" => BANK_EN.to_string(),
+        _ => String::new(),
+    })
+}
+
+/// Parses a bank file. Lines without three fields or exactly one `___` are skipped.
+#[uniffi::export]
+pub fn parse_bank(data: String) -> Vec<Drill> {
     data.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .filter_map(|l| {
             let mut f = l.split('\t');
-            Some(drill(f.next()?.to_string(), f.next()?, f.next()?))
+            let d = drill(f.next()?.trim().to_string(), f.next()?.trim(), f.next()?.trim());
+            (d.prompt.matches("___").count() == 1 && !d.answer.is_empty()).then_some(d)
         })
         .collect()
 }
@@ -159,6 +165,12 @@ mod tests {
         assert_eq!(answer("es", "yo ___ (tener, pretérito indefinido)"), "tuve");
         assert_eq!(answer("en", "Yesterday I ___ (go)"), "went");
         assert!(conjugation_drills("de".into()).is_empty());
+    }
+
+    #[test]
+    fn imported_bank_skips_bad_lines() {
+        let data = "# c\nA ___ b\tx\th\nno blank\tx\th\nA ___\t\th\nshort ___\n";
+        assert_eq!(parse_bank(data.into()).len(), 1);
     }
 
     #[test]

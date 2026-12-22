@@ -1,5 +1,7 @@
 package fr.mel.tilde.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,12 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import fr.mel.tilde.data.Api
 import fr.mel.tilde.data.Explanation
 import fr.mel.tilde.data.SavedFault
 import fr.mel.tilde.data.Store
@@ -60,6 +64,7 @@ import uniffi.tilde_core.diagnose
 internal val LEVELS = listOf("A1", "A2", "B1", "B2", "C1", "C2")
 internal val LANGS = listOf("es" to "Español", "en" to "English")
 private const val MIN_WORDS = 40
+private const val MAX_IMPORT = 200_000
 
 private val PROMPTS = mapOf(
     "es" to "Cuenta cómo fue tu último fin de semana y qué planes tienes para la semana que viene.",
@@ -471,6 +476,27 @@ internal fun FaultRow(category: String, quoted: String, suggestion: String?, mes
 private fun SettingsScreen(store: Store) {
     var url by remember { mutableStateOf(store.serverUrl) }
     var key by remember { mutableStateOf(store.accessKey) }
+    var gemini by remember { mutableStateOf(store.geminiKey) }
+    var imported by remember { mutableStateOf<String?>(null) }
+    var importLang by remember { mutableStateOf("es") }
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val data = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                val buffer = CharArray(MAX_IMPORT)
+                var size = 0
+                while (size < buffer.size) {
+                    val n = reader.read(buffer, size, buffer.size - size)
+                    if (n < 0) break
+                    size += n
+                }
+                String(buffer, 0, size)
+            }
+        }.getOrNull()
+        val count = data?.let { store.importBank(importLang, it) } ?: 0
+        imported = if (count > 0) "$count exercice(s) importé(s)." else "Aucun exercice valide dans ce fichier."
+    }
     var status by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Page {
@@ -495,6 +521,21 @@ private fun SettingsScreen(store: Store) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        OutlinedTextField(
+            value = gemini,
+            onValueChange = { gemini = it; store.geminiKey = it },
+            label = { Text("Ta clé API Gemini (facultative)") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (gemini.isNotBlank() && !Api.protectsKey(url.trim())) {
+            Text(
+                "La clé n'est pas envoyée : l'adresse du service doit commencer par https://.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         OutlinedButton(onClick = {
             status = "Test en cours…"
             scope.launch {
@@ -507,6 +548,22 @@ private fun SettingsScreen(store: Store) {
         }) { Text("Tester la connexion") }
         status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         val pending = store.pendingJobs().size
-        if (pending > 0) Text("$pending explication(s) en attente", style = MaterialTheme.typography.bodySmall)
+        if (pending > 0) Text("$pending demande(s) à l'IA en attente", style = MaterialTheme.typography.bodySmall)
+
+        Text("Exercices", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Importe un fichier texte : une ligne par exercice, avec l'énoncé (un seul ___), la réponse " +
+                "et l'indice, séparés par des tabulations.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LANGS.forEach { (code, name) ->
+                LevelPill(name, code == importLang, Modifier.weight(1f)) { importLang = code }
+            }
+        }
+        OutlinedButton(onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) }) {
+            Text("Importer des exercices")
+        }
+        imported?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }

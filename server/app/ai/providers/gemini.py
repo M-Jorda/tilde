@@ -1,10 +1,10 @@
-"""Gemini REST API, with the key of whoever runs this service (GEMINI_API_KEY)."""
+"""Gemini REST API, with the caller's own key, or GEMINI_API_KEY when they may use it."""
 import base64
 import os
 
 import httpx
 
-from . import ProviderError
+from . import Caller, ProviderError
 
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
@@ -13,8 +13,15 @@ class Gemini:
     name = "gemini"
     priority = 1
 
+    def __init__(self, key: str = "") -> None:
+        self.key = key
+
+    def for_caller(self, caller: Caller):
+        key = caller.gemini_key or (os.environ.get("GEMINI_API_KEY", "") if caller.env_gemini else "")
+        return Gemini(key) if key else None
+
     def available(self) -> bool:
-        return bool(os.environ.get("GEMINI_API_KEY"))
+        return bool(self.key)
 
     def client(self) -> httpx.Client:
         """Factory, overridden in tests."""
@@ -34,7 +41,7 @@ class Gemini:
             with self.client() as client:
                 r = client.post(
                     URL.format(model=model), json=body,
-                    headers={"x-goog-api-key": os.environ.get("GEMINI_API_KEY", "")},
+                    headers={"x-goog-api-key": self.key},
                 )
                 r.raise_for_status()
                 return r.json()["candidates"][0]["content"]["parts"][0]["text"]

@@ -44,7 +44,7 @@ private fun buildSession(store: Store, lang: String): List<StudyCard> {
         .filter { (it.prompt to it.answer) !in seen }
         .shuffled()
         .map { StudyCard(0, lang, source, it.prompt, it.answer, it.hint, newCard(now)) }
-    val bank = fresh("bank", bankDrills(lang)).take(MAX_NEW * 2 / 3)
+    val bank = fresh("bank", bankDrills(lang) + store.importedDrills(lang)).take(MAX_NEW * 2 / 3)
     val conj = fresh("conj", conjugationDrills(lang)).take(MAX_NEW - bank.size)
     return cards.filter { it.state.dueMs <= now }.take(MAX_DUE) + (bank + conj).shuffled()
 }
@@ -148,11 +148,10 @@ private fun AiExercises(store: Store, lang: String, onAdded: () -> Unit) {
             busy = true
             scope.launch {
                 try {
-                    val new = withContext(Dispatchers.IO) { store.api().exercises(lang, types) }
-                    new.forEach { store.addCard(lang, "ai", it.prompt, it.answer, it.hint) }
-                    if (new.isEmpty()) status = "Aucun exercice vérifié cette fois." else onAdded()
+                    val added = withContext(Dispatchers.IO) { store.prepareExercises(lang, types) }
+                    if (added == 0) status = "Aucun exercice vérifié cette fois." else onAdded()
                 } catch (e: Exception) {
-                    status = "PC injoignable."
+                    status = "PC injoignable : demande mise en attente."
                 } finally {
                     busy = false
                 }

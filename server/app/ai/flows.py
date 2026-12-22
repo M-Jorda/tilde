@@ -23,7 +23,7 @@ class State(TypedDict):
     provider: str
 
 
-def run(system: str, payload: dict, model: type[BaseModel],
+def run(candidates: list, system: str, payload: dict, model: type[BaseModel],
         check: Callable[[BaseModel], list[str]], audio: bytes | None = None) -> tuple[BaseModel | None, str]:
     """Return (validated answer or None, provider name)."""
 
@@ -31,7 +31,7 @@ def run(system: str, payload: dict, model: type[BaseModel],
         user = json.dumps(payload | ({"previous_problems": state["problems"]} if state["problems"] else {}),
                           ensure_ascii=False)
         problems = ["no provider available"]
-        for p in providers.load():
+        for p in candidates:
             try:
                 raw = p.complete(f"{system}\n{GUARD}", user, model.model_json_schema(), audio)
             except providers.ProviderError as e:

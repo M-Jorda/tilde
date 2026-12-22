@@ -4,10 +4,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.io.File
 import java.io.IOException
+import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.tilde_core.CardState
+import uniffi.tilde_core.Drill
 import uniffi.tilde_core.newCard
+import uniffi.tilde_core.parseBank
 
 data class SavedFault(
     val id: Long,
@@ -33,8 +37,9 @@ data class StudyCard(
 )
 
 /** Local persistence: declared levels, server URL, fault notebook and cards (SQLite, no extra dependency). */
-class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 4) {
+class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 5) {
     private val prefs = context.getSharedPreferences("tilde", Context.MODE_PRIVATE)
+    private val filesDir = context.filesDir
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -47,12 +52,26 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 4) {
         createStudyTables(db)
         createAiTables(db)
         createAudioTable(db)
+        upgradeToV5(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         if (old < 2) createStudyTables(db)
         if (old < 3) createAiTables(db)
         if (old < 4) createAudioTable(db)
+        if (old < 5) upgradeToV5(db)
+    }
+
+    /** The queue now holds every kind of AI request; recordings are kept. */
+    private fun upgradeToV5(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE ai_job RENAME TO ai_job_v4")
+        db.execSQL("CREATE TABLE ai_job (kind TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (kind, payload))")
+        db.execSQL("INSERT INTO ai_job SELECT 'explain', request FROM ai_job_v4")
+        db.execSQL("DROP TABLE ai_job_v4")
+        db.execSQL(
+            "CREATE TABLE recording (language TEXT NOT NULL, sentence TEXT NOT NULL, judgement TEXT, " +
+                "PRIMARY KEY (language, sentence))",
+        )
     }
 
     private fun createAudioTable(db: SQLiteDatabase) {
@@ -88,52 +107,146 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 4) {
         get() = prefs.getString("access_key", "")!!
         set(v) = prefs.edit().putString("access_key", v.trim()).apply()
 
-    fun api() = Api(serverUrl, accessKey)
+    /** The user's own Gemini key, kept in the app's private preferences. */
+    var geminiKey: String
+        get() = prefs.getString("gemini_key", "")!!
+        set(v) = prefs.edit().putString("gemini_key", v.trim()).apply()
+
+    fun api() = Api(serverUrl, accessKey, geminiKey)
 
     fun cachedExplanation(request: String): Explanation? =
         readableDatabase.rawQuery("SELECT response FROM explanation WHERE request = ?", arrayOf(request)).use { c ->
             if (c.moveToFirst()) Api.parseExplanation(JSONObject(c.getString(0))) else null
         }
 
-    fun pendingJobs(): List<String> =
-        readableDatabase.rawQuery("SELECT request FROM ai_job", null).use { c ->
-            buildList { while (c.moveToNext()) add(c.getString(0)) }
+    fun pendingJobs(): List<Pair<String, String>> =
+        readableDatabase.rawQuery("SELECT kind, payload FROM ai_job", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
         }
 
-    /**
-     * Explains a fault, from the cache when possible. If the service is unreachable the request
-     * is queued, and queued requests are answered after the next successful one. Off the main thread.
-     */
-    fun explain(request: String): Explanation? {
-        cachedExplanation(request)?.let { return it }
-        val answer = try {
-            fetch(request)
+    // The three AI requests below run off the main thread. When the service is unreachable they
+    // are queued, and the queue is emptied after the next request that reaches it.
+
+    /** A verified explanation, from the cache when possible. */
+    fun explain(request: String): Explanation? =
+        cachedExplanation(request) ?: queued("explain", request) { runExplain(request) }
+
+    /** Adds verified exercises as cards and returns how many. */
+    fun prepareExercises(language: String, faults: List<String>): Int {
+        val payload = JSONObject().put("language", language).put("faults", JSONArray(faults)).toString()
+        return queued("exercises", payload) { runExercises(payload) }
+    }
+
+    /** Opinion on the saved recording of a sentence. */
+    fun reviewRecording(language: String, sentence: String): Pronunciation? {
+        val payload = JSONObject().put("language", language).put("sentence", sentence).toString()
+        return queued("pronunciation", payload) { runPronunciation(payload) }
+    }
+
+    private fun <T> queued(kind: String, payload: String, run: () -> T): T {
+        val result = try {
+            run()
         } catch (e: IOException) {
             writableDatabase.insertWithOnConflict(
-                "ai_job", null, ContentValues().apply { put("request", request) }, SQLiteDatabase.CONFLICT_IGNORE,
+                "ai_job", null,
+                ContentValues().apply { put("kind", kind); put("payload", payload) },
+                SQLiteDatabase.CONFLICT_IGNORE,
             )
             throw e
         }
-        runCatching { pendingJobs().forEach { fetch(it) } }
+        deleteJob(kind, payload)
+        flush()
+        return result
+    }
+
+    private fun flush() {
+        for ((kind, payload) in pendingJobs()) {
+            try {
+                when (kind) {
+                    "explain" -> runExplain(payload)
+                    "exercises" -> runExercises(payload)
+                    "pronunciation" -> runPronunciation(payload)
+                }
+            } catch (e: IOException) {
+                return // still unreachable: keep the rest
+            } catch (e: Exception) {
+                // A request the service refuses would fail forever: drop it.
+            }
+            deleteJob(kind, payload)
+        }
+    }
+
+    private fun deleteJob(kind: String, payload: String) {
+        writableDatabase.delete("ai_job", "kind = ? AND payload = ?", arrayOf(kind, payload))
+    }
+
+    private fun runExplain(request: String): Explanation? {
+        val answer = api().explain(JSONObject(request)) ?: return null
+        val response = JSONObject().put(
+            "result",
+            JSONObject().put("explanation", answer.explanation)
+                .put("corrected_sentence", answer.correctedSentence).put("example", answer.example),
+        )
+        writableDatabase.insertWithOnConflict(
+            "explanation", null,
+            ContentValues().apply { put("request", request); put("response", response.toString()) },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
         return answer
     }
 
-    private fun fetch(request: String): Explanation? {
-        val answer = api().explain(JSONObject(request))
-        writableDatabase.delete("ai_job", "request = ?", arrayOf(request))
-        if (answer != null) {
-            val response = JSONObject().put(
-                "result",
-                JSONObject().put("explanation", answer.explanation)
-                    .put("corrected_sentence", answer.correctedSentence).put("example", answer.example),
-            )
-            writableDatabase.insertWithOnConflict(
-                "explanation", null,
-                ContentValues().apply { put("request", request); put("response", response.toString()) },
-                SQLiteDatabase.CONFLICT_REPLACE,
-            )
+    private fun runExercises(payload: String): Int {
+        val body = JSONObject(payload)
+        val new = api().exercises(body)
+        new.forEach { addCard(body.getString("language"), "ai", it.prompt, it.answer, it.hint) }
+        return new.size
+    }
+
+    private fun runPronunciation(payload: String): Pronunciation? {
+        val body = JSONObject(payload)
+        val language = body.getString("language")
+        val sentence = body.getString("sentence")
+        val file = recordingFile(language, sentence)
+        if (!file.exists()) return null
+        val result = api().pronunciation(language, sentence, file.readBytes()) ?: return null
+        writableDatabase.update(
+            "recording", ContentValues().apply { put("judgement", result.toString()) },
+            "language = ? AND sentence = ?", arrayOf(language, sentence),
+        )
+        return Api.parsePronunciation(result)
+    }
+
+    /** One recording per sentence: a new one replaces the previous one and its judgement. */
+    fun recordingFile(language: String, sentence: String) =
+        File(filesDir, "audio/$language-${sentence.hashCode()}.wav")
+
+    fun saveRecording(language: String, sentence: String, wav: ByteArray) {
+        recordingFile(language, sentence).apply { parentFile?.mkdirs() }.writeBytes(wav)
+        writableDatabase.insertWithOnConflict(
+            "recording", null,
+            ContentValues().apply { put("language", language); put("sentence", sentence) },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    fun judgement(language: String, sentence: String): Pronunciation? =
+        readableDatabase.rawQuery(
+            "SELECT judgement FROM recording WHERE language = ? AND sentence = ?", arrayOf(language, sentence),
+        ).use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) Api.parsePronunciation(JSONObject(c.getString(0))) else null
         }
-        return answer
+
+    private fun bankFile(language: String) = File(filesDir, "banks/$language.tsv")
+
+    /** Exercises imported by the user, on top of the built-in bank. */
+    fun importedDrills(language: String): List<Drill> =
+        bankFile(language).takeIf { it.exists() }?.let { parseBank(it.readText()) }.orEmpty()
+
+    /** Returns the number of valid exercises read; nothing is kept when there is none. */
+    fun importBank(language: String, data: String): Int {
+        val count = parseBank(data).size
+        if (count > 0) bankFile(language).apply { parentFile?.mkdirs() }.appendText(data.trimEnd() + "\n")
+        return count
     }
 
     private fun createStudyTables(db: SQLiteDatabase) {

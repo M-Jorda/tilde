@@ -1,5 +1,4 @@
 """Tilde PC service: thin FastAPI wrapper around a local LanguageTool."""
-import hmac
 import os
 from typing import Literal
 
@@ -9,6 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .ai.api import router as ai_router
+from .auth import identify
 
 MAX_CHARS = 5000
 LANG_MAP = {"es": "es", "en": "en-GB"}
@@ -42,11 +42,11 @@ app.include_router(ai_router)
 
 @app.middleware("http")
 async def require_access_key(request: Request, call_next):
-    """When TILDE_ACCESS_KEY is set, every request must carry it."""
-    key = os.environ.get("TILDE_ACCESS_KEY", "")
-    given = request.headers.get("x-tilde-key", "")
-    if key and not hmac.compare_digest(given.encode(), key.encode()):
+    """Refuses unknown callers and records what the others may use."""
+    caller = identify(request.headers)
+    if caller is None:
         return JSONResponse({"detail": "access key required"}, status_code=401)
+    request.state.caller = caller
     return await call_next(request)
 
 

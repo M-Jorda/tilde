@@ -4,7 +4,7 @@ import base64
 import binascii
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import checks, flows, providers
@@ -73,7 +73,7 @@ class Pronunciation(BaseModel):
 
 
 @router.post("/pronunciation")
-async def pronunciation(req: PronunciationRequest) -> dict:
+async def pronunciation(req: PronunciationRequest, request: Request) -> dict:
     try:
         audio = base64.b64decode(req.audio_base64, validate=True)
     except binascii.Error:
@@ -87,18 +87,19 @@ async def pronunciation(req: PronunciationRequest) -> dict:
         said = {w.lower() for w in checks.WORD.findall(req.sentence)}
         return [f"`{w.word}` is not in the sentence" for w in out.words if w.word.lower() not in said]
 
+    candidates = providers.load(request.state.caller)
     result, provider = await queued(req.priority, lambda: flows.run(
-        system, {"sentence": req.sentence}, Pronunciation, check, audio))
+        candidates, system, {"sentence": req.sentence}, Pronunciation, check, audio))
     return {"result": result and result.model_dump(), "provider": provider}
 
 
 @router.get("/ai/status")
-def status() -> dict:
-    return {"providers": [p.name for p in providers.load()]}
+def status(request: Request) -> dict:
+    return {"providers": [p.name for p in providers.load(request.state.caller)]}
 
 
 @router.post("/explain")
-async def explain(req: ExplainRequest) -> dict:
+async def explain(req: ExplainRequest, request: Request) -> dict:
     if req.sentence[req.start:req.start + req.length] != req.quoted:
         raise HTTPException(422, "the quoted fault is not at this position in the sentence")
     system = (
@@ -107,13 +108,14 @@ async def explain(req: ExplainRequest) -> dict:
         f"with only that replacement. `example` is one new short sentence in {NAMES[req.language]}."
     )
     payload = req.model_dump(exclude={"priority"})
+    candidates = providers.load(request.state.caller)
     result, provider = await queued(req.priority, lambda: flows.run(
-        system, payload, Explanation, lambda out: checks.explanation_problems(req, out)))
+        candidates, system, payload, Explanation, lambda out: checks.explanation_problems(req, out)))
     return {"result": result and result.model_dump(), "provider": provider}
 
 
 @router.post("/exercises")
-async def exercises(req: ExerciseRequest) -> dict:
+async def exercises(req: ExerciseRequest, request: Request) -> dict:
     system = (
         f"Write up to {req.count} fill-in-the-blank exercises in {NAMES[req.language]} training the fault "
         "types in `faults`. Each prompt has exactly one blank written ___ with a single possible answer; "
@@ -123,6 +125,7 @@ async def exercises(req: ExerciseRequest) -> dict:
     def check(batch: ExerciseBatch) -> list[str]:
         return [p for ex in batch.exercises for p in checks.exercise_problems(req.language, ex)]
 
+    candidates = providers.load(request.state.caller)
     result, provider = await queued(req.priority, lambda: flows.run(
-        system, {"faults": req.faults}, ExerciseBatch, check))
+        candidates, system, {"faults": req.faults}, ExerciseBatch, check))
     return {"result": result and result.model_dump(), "provider": provider}

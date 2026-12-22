@@ -50,7 +50,8 @@ def ask(name: str, system: str, user: str, schema: dict) -> str:
         )
         r.raise_for_status()
         return r.json()["message"]["content"]
-    available = {p.name: p for p in providers.load()}
+    # The bench is run by hand on the owner's computer.
+    available = {p.name: p for p in providers.load(providers.Caller(owner=True, env_gemini=True))}
     if name not in available:
         raise providers.ProviderError(f"provider {name} is not available")
     return available[name].complete(system, user, schema)

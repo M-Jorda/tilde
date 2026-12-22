@@ -37,7 +37,7 @@ class Fake:
 
 
 def use(monkeypatch, *fakes):
-    monkeypatch.setattr(providers, "load", lambda: list(fakes))
+    monkeypatch.setattr(providers, "load", lambda caller: list(fakes))
 
 
 def test_valid_explanation(monkeypatch):
@@ -110,15 +110,13 @@ def test_interactive_runs_before_background():
 
 
 def test_gemini_request(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "fake")
-
     def handler(req):
         assert req.headers["x-goog-api-key"] == "fake" and "fake" not in str(req.url)
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
 
     monkeypatch.setattr(gemini.Gemini, "client",
                         lambda self: httpx.Client(transport=httpx.MockTransport(handler)))
-    assert gemini.provider.complete("s", "u", {}) == "{}"
+    assert gemini.Gemini("fake").complete("s", "u", {}) == "{}"
 
 
 def test_access_key(monkeypatch):
