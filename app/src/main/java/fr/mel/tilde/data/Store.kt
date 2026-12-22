@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.tilde_core.CardState
 import uniffi.tilde_core.Drill
+import uniffi.tilde_core.LtMatch
 import uniffi.tilde_core.newCard
 import uniffi.tilde_core.parseBank
 
@@ -114,6 +115,20 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 5) {
 
     fun api() = Api(serverUrl, accessKey, geminiKey)
 
+    /** The service first; Gemini with the user's key when no service answers. */
+    private fun <T> serverOrGemini(server: (Api) -> T, direct: (Gemini) -> T): T = try {
+        server(api())
+    } catch (e: IOException) {
+        if (geminiKey.isEmpty()) throw e
+        direct(Gemini(geminiKey))
+    }
+
+    /** Faults of a text, and whether Gemini found them for lack of a service. Off the main thread. */
+    fun check(language: String, text: String): Pair<List<LtMatch>, Boolean> = serverOrGemini(
+        { it.check(language, text) to false },
+        { it.check(language, text) to true },
+    )
+
     fun cachedExplanation(request: String): Explanation? =
         readableDatabase.rawQuery("SELECT response FROM explanation WHERE request = ?", arrayOf(request)).use { c ->
             if (c.moveToFirst()) Api.parseExplanation(JSONObject(c.getString(0))) else null
@@ -181,7 +196,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 5) {
     }
 
     private fun runExplain(request: String): Explanation? {
-        val answer = api().explain(JSONObject(request)) ?: return null
+        val answer = serverOrGemini(
+            { it.explain(JSONObject(request)) },
+            { it.explain(JSONObject(request)) },
+        ) ?: return null
         val response = JSONObject().put(
             "result",
             JSONObject().put("explanation", answer.explanation)
@@ -197,7 +215,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 5) {
 
     private fun runExercises(payload: String): Int {
         val body = JSONObject(payload)
-        val new = api().exercises(body)
+        val new = serverOrGemini({ it.exercises(body) }, { it.exercises(body) })
         new.forEach { addCard(body.getString("language"), "ai", it.prompt, it.answer, it.hint) }
         return new.size
     }
@@ -208,7 +226,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 5) {
         val sentence = body.getString("sentence")
         val file = recordingFile(language, sentence)
         if (!file.exists()) return null
-        val result = api().pronunciation(language, sentence, file.readBytes()) ?: return null
+        val wav = file.readBytes()
+        val result = serverOrGemini(
+            { it.pronunciation(language, sentence, wav) },
+            { it.pronunciation(language, sentence, wav) },
+        ) ?: return null
         writableDatabase.update(
             "recording", ContentValues().apply { put("judgement", result.toString()) },
             "language = ? AND sentence = ?", arrayOf(language, sentence),
@@ -344,7 +366,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tilde.db", null, 5) {
         }
 
     var serverUrl: String
-        get() = prefs.getString("server_url", "http://10.0.2.2:8000")!!
+        get() = prefs.getString("server_url", "")!!
         set(v) = prefs.edit().putString("server_url", v.trim().trimEnd('/')).apply()
 
     fun declaredLevel(language: String): String? = prefs.getString("level_$language", null)

@@ -50,6 +50,7 @@ import fr.mel.tilde.data.Api
 import fr.mel.tilde.data.Explanation
 import fr.mel.tilde.data.SavedFault
 import fr.mel.tilde.data.Store
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -221,6 +222,7 @@ private data class Result(
     val text: String,
     val faults: List<Fault>,
     val diag: Diagnostic,
+    val byAi: Boolean,
     val saved: Boolean = false,
 )
 
@@ -265,15 +267,15 @@ private fun WriteScreen(
                 val snapshotLang = lang
                 scope.launch {
                     try {
-                        val matches = withContext(Dispatchers.IO) { store.api().check(snapshotLang, snapshot) }
+                        val (matches, byAi) = withContext(Dispatchers.IO) { store.check(snapshotLang, snapshot) }
                         val fs = buildFaults(snapshot, matches)
                         // Words written with a spelling fault are not words the user knows.
                         val wrong = fs.flatMap { distinctWords(it.quoted) }.toSet()
                         store.addUsedWords(snapshotLang, distinctWords(snapshot) - wrong)
-                        result = Result(snapshotLang, snapshot, fs, diagnose(snapshot, snapshotLang, fs))
+                        result = Result(snapshotLang, snapshot, fs, diagnose(snapshot, snapshotLang, fs), byAi)
                     } catch (e: Exception) {
                         result = null
-                        error = "Le service du PC ne répond pas. Vérifie l'adresse dans Réglages et que le service tourne. (${e.message})"
+                        error = "Correction impossible. Il faut un serveur joignable, ou ta clé Gemini et internet (Réglages). (${e.message})"
                     } finally {
                         busy = false
                     }
@@ -286,6 +288,12 @@ private fun WriteScreen(
 
         // An analysis can finish after the language or the text has changed: never show it then.
         result?.takeIf { it.lang == lang && it.text == text }?.let { r ->
+            if (r.byAi) {
+                Text(
+                    "Corrigé par Gemini, faute de serveur : moins fiable que le correcteur du PC.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             DiagnosticView(r.diag, store.declaredLevel(lang))
             if (r.faults.isNotEmpty()) {
                 FaultList(store, r.lang, r.text, r.faults)
@@ -439,7 +447,7 @@ private fun Explain(store: Store, lang: String, text: String, fault: Fault) {
                     answer = withContext(Dispatchers.IO) { store.explain(request) }
                     status = if (answer == null) "Pas d'explication vérifiée : le message du correcteur fait foi." else null
                 } catch (e: Exception) {
-                    status = "PC injoignable : demande mise en attente."
+                    status = if (e is IOException) "Pas de connexion : demande mise en attente." else e.message
                 } finally {
                     busy = false
                 }
@@ -501,9 +509,10 @@ private fun SettingsScreen(store: Store) {
     val scope = rememberCoroutineScope()
     Page {
         Text("Réglages", style = MaterialTheme.typography.displaySmall)
-        Text("Service du PC", style = MaterialTheme.typography.titleMedium)
+        Text("Serveur (facultatif)", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Adresse du service qui corrige tes textes, par exemple http://mon-pc:8000.",
+            "Sans serveur, Tilde utilise Gemini avec ta clé : tes textes et enregistrements vont alors chez Google. " +
+                "Avec un serveur, indique son adresse, par exemple https://mon-pc.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
         )
@@ -531,7 +540,7 @@ private fun SettingsScreen(store: Store) {
         )
         if (gemini.isNotBlank() && !Api.protectsKey(url.trim())) {
             Text(
-                "La clé n'est pas envoyée : l'adresse du service doit commencer par https://.",
+                "La clé n'est pas envoyée à ce serveur : son adresse doit commencer par https://.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -542,7 +551,8 @@ private fun SettingsScreen(store: Store) {
                 status = try {
                     withContext(Dispatchers.IO) { store.api().status() }
                 } catch (e: Exception) {
-                    "Service injoignable (${e.message})"
+                    "Serveur injoignable (${e.message})" +
+                        if (store.geminiKey.isNotEmpty()) " : Gemini sera utilisé directement." else ""
                 }
             }
         }) { Text("Tester la connexion") }

@@ -22,7 +22,15 @@ with a French interface. Local-first: the core works without AI and without a ne
 - `app/`: Android app in Kotlin and Jetpack Compose.
 - `server/`: Python (FastAPI) service that you run on your own computer.
 
-## Service
+## Without a server
+
+Enter your own [Gemini API key](https://aistudio.google.com/apikey) in the app settings: text
+correction, explanations, exercises and pronunciation then use Gemini directly (your texts and
+recordings go to Google). Exercises, vocabulary and dictation need no network at all.
+
+## Optional server
+
+It adds correction by LanguageTool, a local rule-based checker.
 
 ```sh
 cd server
@@ -37,7 +45,7 @@ the app settings.
 
 ### Keys
 
-Each person uses their own [Gemini API key](https://aistudio.google.com/apikey).
+Each person uses their own Gemini API key.
 
 - **You run the service for yourself:** set `GEMINI_API_KEY` in `.env`. Set `TILDE_ACCESS_KEY`
   as well if anyone else can reach the address, and enter it in the app.

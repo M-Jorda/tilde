@@ -1,5 +1,6 @@
 package fr.mel.tilde.data
 
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
@@ -49,6 +50,7 @@ class Api(private val baseUrl: String, private val accessKey: String, private va
     }
 
     private fun call(path: String, body: JSONObject? = null, timeout: Int = 20_000): JSONObject {
+        if (baseUrl.isEmpty()) throw IOException("aucun serveur configuré")
         val conn = URL("$baseUrl$path").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 5000
@@ -61,7 +63,10 @@ class Api(private val baseUrl: String, private val accessKey: String, private va
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
-            if (conn.responseCode != 200) error("Service : HTTP ${conn.responseCode}")
+            // A proxy in front of a stopped service answers 502 or 503: same as unreachable.
+            val code = conn.responseCode
+            if (code == 502 || code == 503) throw IOException("Service : HTTP $code")
+            if (code != 200) error("Service : HTTP $code")
             return JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).readText())
         } finally {
             conn.disconnect()

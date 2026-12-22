@@ -28,6 +28,7 @@ import fr.mel.tilde.audio.Listener
 import fr.mel.tilde.audio.Recorder
 import fr.mel.tilde.audio.Voice
 import fr.mel.tilde.data.Store
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,7 +148,7 @@ private fun ReadAloud(store: Store, lang: String, say: (String) -> Unit) {
                             }
                             if (opinion == null) "Pas d'avis vérifié disponible." else null
                         } catch (e: Exception) {
-                            "PC injoignable : enregistrement gardé, avis mis en attente."
+                            if (e is IOException) "Pas de connexion : enregistrement gardé, avis en attente." else e.message
                         } finally {
                             busy = false
                         }

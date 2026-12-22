@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import fr.mel.tilde.data.Store
 import fr.mel.tilde.data.StudyCard
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -151,7 +152,7 @@ private fun AiExercises(store: Store, lang: String, onAdded: () -> Unit) {
                     val added = withContext(Dispatchers.IO) { store.prepareExercises(lang, types) }
                     if (added == 0) status = "Aucun exercice vérifié cette fois." else onAdded()
                 } catch (e: Exception) {
-                    status = "PC injoignable : demande mise en attente."
+                    status = if (e is IOException) "Pas de connexion : demande mise en attente." else e.message
                 } finally {
                     busy = false
                 }
